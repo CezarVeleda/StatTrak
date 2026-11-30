@@ -53,13 +53,6 @@ const int ALTURA  = 240;
 const int NUM_Y = 100;
 const int NUM_H = 70;
 
-void testeDeCores() {
-  // Ajuda a conferir a ligacao: deve aparecer VERMELHO, VERDE, AZUL nessa ordem
-  tft.fillScreen(VERMELHO); delay(400);
-  tft.fillScreen(VERDE);    delay(400);
-  tft.fillScreen(AZUL);     delay(400);
-}
-
 void desenharFundo() {
   tft.fillScreen(PRETO);
 
@@ -113,7 +106,6 @@ void setup() {
 #endif
   tft.setRotation(1);   // paisagem; use 3 se a tela ficar de cabeca para baixo
 
-  testeDeCores();
   desenharFundo();
   mostrarKills(0);
 }
