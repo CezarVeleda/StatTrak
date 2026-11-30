@@ -6,11 +6,27 @@ protótipo (trabalho da cadeira de Sistemas Embarcados); a pasta `Comercial/`
 está reservada pra quando pensarmos em vender isso pronto.
 
 Pasta do protótipo: `Prototipo/` (`total_kills.py`, `test_total_kills.py`,
-`sketch_sep30a/`, `chave.txt`, `state.json`, `.gitignore`).
+`sketch_sep30a/`, `StatTrak_TFT/`, `chave.txt`, `state.json`, `.gitignore`).
 
 ## 1. O que já existe
 
-### Hardware / firmware (não mexido)
+### Hardware novo: TFT 2.4" (desde 29/11/2026, em montagem)
+- O LCD 1602 está sendo trocado por uma TFT SPI 2.4" 240x320 **GMT024-10
+  v2.1** (7 pinos: GND, VCC, SCK, SDA, RST, DC, CS; sem pino de backlight).
+  Mesmo Arduino Uno.
+- Firmware: `StatTrak_TFT/StatTrak_TFT.ino` (Adafruit GFX + Adafruit ST7789).
+  Mantém **o mesmo contrato da serial** (número + `\n`, 9600 baud), então o
+  `total_kills.py` não muda.
+- Ligação (SPI por hardware): SCK→D13, SDA (MOSI)→D11, CS→D10, DC→D9,
+  RST→D8. VCC no 3.3V (ou 5V se o módulo tiver regulador 662K no verso).
+- O Uno é 5V e a tela é 3.3V: cada um dos 5 sinais passa por um divisor
+  1kΩ (série) / 2kΩ (pro GND). SPI configurado em 4 MHz por segurança.
+- O controlador da GMT024-10 ainda não foi confirmado: o sketch assume
+  ST7789 e tem a chave `USAR_ST7789` (0 = ILI9341) e `INVERTER_CORES`.
+  Ao ligar, pisca vermelho/verde/azul para conferir cores.
+- ⏳ Falta: montar e testar no hardware real.
+
+### Hardware / firmware antigo (LCD 1602)
 - Arduino Uno + LCD 1602 (`LiquidCrystal`), ligado via serial USB, 9600 baud.
 - `sketch_sep30a.ino`: le uma linha de texto terminada em `\n`, converte pra
   numero e mostra na linha de baixo do LCD, limpando a linha inteira antes de
@@ -173,10 +189,11 @@ Arquitetura:
 
 ## 5. Próximos passos (retomar depois)
 
-- **Glitch do LCD**: continuar coletando dados em sessões futuras (quando
-  acontece, se acontece, depois de quanto tempo/quantos resets) até dar
-  pra apontar uma causa real ou aceitar que é ruído de protoboard e resolver
-  com solda na versão comercial.
+- **TFT 2.4"**: montar, confirmar o controlador (ST7789 ou ILI9341) e
+  testar com uma partida real.
+- **Glitch do LCD**: com a troca pela TFT, vale observar se algo parecido
+  acontece na tela nova. Se não acontecer, o problema era do LCD 1602 ou da
+  ligação dele.
 - **Buracos de robustez** (seção 4): mensagens amigáveis pra porta 3000
   ocupada e `chave.txt` faltando — pequeno, rápido, ainda não feito.
 - **Decisão de plataforma pra versão comercial**: Cezar levantou que vender
