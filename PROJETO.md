@@ -10,21 +10,22 @@ Pasta do protótipo: `Prototipo/` (`total_kills.py`, `test_total_kills.py`,
 
 ## 1. O que já existe
 
-### Hardware novo: TFT 2.4" (desde 29/11/2026, em montagem)
-- O LCD 1602 está sendo trocado por uma TFT SPI 2.4" 240x320 **GMT024-10
-  v2.1** (7 pinos: GND, VCC, SCK, SDA, RST, DC, CS; sem pino de backlight).
-  Mesmo Arduino Uno.
+### Hardware novo: TFT 2.4" (desde 29/11/2026 — montado e funcionando)
+- O LCD 1602 foi trocado por uma TFT SPI 2.4" 240x320 **GMT024-10 v2.1**
+  (7 pinos: 1 GND, 2 VCC, 3 SCK, 4 SDA, 5 RST, 6 DC, 7 CS; sem pino de
+  backlight e sem regulador 3.3V no verso). Mesmo Arduino Uno.
 - Firmware: `StatTrak_TFT/StatTrak_TFT.ino` (Adafruit GFX + Adafruit ST7789).
   Mantém **o mesmo contrato da serial** (número + `\n`, 9600 baud), então o
   `total_kills.py` não muda.
-- Ligação (SPI por hardware): SCK→D13, SDA (MOSI)→D11, CS→D10, DC→D9,
-  RST→D8. VCC no 3.3V (ou 5V se o módulo tiver regulador 662K no verso).
+- Ligação (SPI por hardware): SCK→D13, SDA (MOSI)→D11, RST→D10, DC→D9,
+  CS→D8. VCC ligado no **3.3V** do Uno (módulo sem regulador).
 - O Uno é 5V e a tela é 3.3V: cada um dos 5 sinais passa por um divisor
-  1kΩ (série) / 2kΩ (pro GND). SPI configurado em 4 MHz por segurança.
-- O controlador da GMT024-10 ainda não foi confirmado: o sketch assume
-  ST7789 e tem a chave `USAR_ST7789` (0 = ILI9341) e `INVERTER_CORES`.
-  Ao ligar, pisca vermelho/verde/azul para conferir cores.
-- ⏳ Falta: montar e testar no hardware real.
+  1kΩ (série) / 2kΩ (pro GND). SPI configurado em 2 MHz por confiabilidade
+  com os divisores em protoboard.
+- ✅ Confirmado no hardware real: controlador **ST7789**, `INVERTER_CORES 0`
+  (cores normais sem inversão), compilado e enviado via `arduino-cli`.
+- ⏳ Falta: testar em partida real com `total_kills.py` e decidir estilo de
+  transição/animação dos números.
 
 ### Hardware / firmware antigo (LCD 1602)
 - Arduino Uno + LCD 1602 (`LiquidCrystal`), ligado via serial USB, 9600 baud.

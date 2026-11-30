@@ -7,9 +7,9 @@
 //   TFT 2 VCC -> 3.3V (ou 5V se o modulo tiver regulador, ver tutorial)
 //   TFT 3 SCK -> D13  (via divisor 1k/2k)
 //   TFT 4 SDA -> D11  (via divisor 1k/2k)
-//   TFT 5 RST -> D8   (via divisor 1k/2k)
+//   TFT 5 RST -> D10  (via divisor 1k/2k)
 //   TFT 6 DC  -> D9   (via divisor 1k/2k)
-//   TFT 7 CS  -> D10  (via divisor 1k/2k)
+//   TFT 7 CS  -> D8   (via divisor 1k/2k)
 
 #include <SPI.h>
 #include <Adafruit_GFX.h>
@@ -19,7 +19,7 @@
 #define USAR_ST7789 1
 
 // Se as cores sairem "negativas" (fundo branco em vez de preto), troque para 0.
-#define INVERTER_CORES 1
+#define INVERTER_CORES 0
 
 #if USAR_ST7789
   #include <Adafruit_ST7789.h>
@@ -27,9 +27,9 @@
   #include <Adafruit_ILI9341.h>
 #endif
 
-#define TFT_CS  10
+#define TFT_CS   8
 #define TFT_DC   9
-#define TFT_RST  8
+#define TFT_RST 10
 
 #if USAR_ST7789
 Adafruit_ST7789 tft(TFT_CS, TFT_DC, TFT_RST);
@@ -107,7 +107,7 @@ void setup() {
 #endif
   // 4 MHz: mais lento que o maximo, mas mais confiavel com divisores de
   // tensao e fios de protoboard. Para um contador, a velocidade nao importa.
-  tft.setSPISpeed(4000000);
+  tft.setSPISpeed(2000000);
 #if USAR_ST7789
   tft.invertDisplay(INVERTER_CORES);   // ILI9341 nao precisa disso
 #endif
