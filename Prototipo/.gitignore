@@ -2,3 +2,5 @@ chave.txt
 state.json
 __pycache__/
 *.pyc
+stattrak.log
+gsi_payloads.jsonl

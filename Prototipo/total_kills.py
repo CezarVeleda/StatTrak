@@ -17,6 +17,7 @@ PORTA = "COM3"                  # troque pela sua porta
 BAUD = 9600
 STEAMID = "76561198258715931"
 INTERVALO_STEAM = 60            # segundos entre consultas a Steam
+INTERVALO_RECONEXAO = 5         # segundos entre tentativas de reabrir a porta do Arduino
 
 GSI_HOST = "127.0.0.1"
 GSI_PORT = 3000
@@ -34,8 +35,19 @@ GAP_SINCRONIZACAO_STEAM_SEG = 30 * 60
 ARQUIVO_CHAVE = PASTA / "chave.txt"
 ARQUIVO_ESTADO = PASTA / "state.json"
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+ARQUIVO_LOG = PASTA / "stattrak.log"
+ARQUIVO_PAYLOADS = PASTA / "gsi_payloads.jsonl"  # payloads crus do GSI, pra analise
+
 log = logging.getLogger("stattrak")
+
+
+def configurar_log():
+    """Log no terminal e tambem em stattrak.log, pra investigar depois."""
+    formato = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    log.setLevel(logging.INFO)
+    for handler in (logging.StreamHandler(), logging.FileHandler(ARQUIVO_LOG, encoding="utf-8")):
+        handler.setFormatter(formato)
+        log.addHandler(handler)
 
 
 def _ler_chave():
@@ -74,12 +86,15 @@ class Estado:
     fim_partida_ts: float = None  # quando map.mode foi visto virando None (fim de partida)
 
 
-def registrar_kills_gsi(estado, kills, modo, agora, fase=None):
-    """Atualiza pendentes a partir de um kill count vindo do GSI."""
+def registrar_kills_gsi(estado, kills, modo, agora):
+    """Atualiza pendentes a partir de um kill count vindo do GSI.
+
+    Kills de aquecimento CONTAM: a Steam soma eles no total_kills oficial
+    (confirmado em 2 partidas em 06/12/2026: +20 = 19 + 1 de aquecimento,
+    +14 = 13 + 1 de aquecimento). Quando o aquecimento acaba, o GSI zera o
+    contador da partida, e a regra de "kills caiu" abaixo ja trata isso.
+    """
     if modo not in MODOS_CONTADOS:
-        return
-    if fase == "warmup":
-        # kill de aquecimento: a Steam nao conta isso no total_kills oficial
         return
     if kills >= estado.ultimo_kills_partida:
         delta = kills - estado.ultimo_kills_partida
@@ -157,7 +172,6 @@ def processar_payload_gsi(estado, payload, agora):
     player = payload.get("player") or {}
     mapa = payload.get("map") or {}
     modo = mapa.get("mode")
-    fase_gsi = mapa.get("phase")  # ex: "warmup", "live", "intermission", "gameover"
 
     atualizar_fase_partida(estado, modo, agora)
 
@@ -172,7 +186,7 @@ def processar_payload_gsi(estado, payload, agora):
     if kills is None:
         return modo
 
-    registrar_kills_gsi(estado, kills, modo, agora, fase_gsi)
+    registrar_kills_gsi(estado, kills, modo, agora)
     return modo
 
 
@@ -204,6 +218,16 @@ def carregar_estado(caminho=None):
     return estado
 
 
+def resumo_gsi(payload):
+    """(modo, fase, round, kills, jogador_proprio) de um payload, pro log."""
+    provider = payload.get("provider") or {}
+    player = payload.get("player") or {}
+    mapa = payload.get("map") or {}
+    kills = (player.get("match_stats") or {}).get("kills")
+    proprio = player.get("steamid") == provider.get("steamid") if player else None
+    return (mapa.get("mode"), mapa.get("phase"), mapa.get("round"), kills, proprio)
+
+
 class Contexto:
     """Estado compartilhado entre a thread do GSI e a thread principal (Steam)."""
 
@@ -212,25 +236,60 @@ class Contexto:
         self.estado = estado
         self.arduino = arduino
         self.ultimo_enviado = None
+        self.ultimo_resumo_gsi = None
 
     def _enviar_sem_lock(self, forcar=False):
+        # salva ANTES de tocar na serial: se o cabo do Arduino sair, a escrita
+        # falha, mas nenhum kill pode se perder por causa disso
+        salvar_estado(self.estado)
         valor = valor_display(self.estado)
         if forcar or valor != self.ultimo_enviado:
-            if self.arduino is not None:
-                self.arduino.write(f"{valor}\n".encode())
-            self.ultimo_enviado = valor
             log.info(
                 "Display -> %d (steam=%s + pendentes=%d)",
                 valor, self.estado.total_steam, self.estado.pendentes,
             )
-        salvar_estado(self.estado)
+            if self.arduino is None:
+                self.ultimo_enviado = valor
+            else:
+                try:
+                    self.arduino.write(f"{valor}\n".encode())
+                    self.ultimo_enviado = valor
+                except Exception as erro:
+                    log.warning("Arduino desconectado (%s); tentando reconectar", type(erro).__name__)
+                    self._descartar_arduino_sem_lock()
         return valor
+
+    def _descartar_arduino_sem_lock(self):
+        try:
+            self.arduino.close()
+        except Exception:
+            pass
+        self.arduino = None
+        self.ultimo_enviado = None  # ao reconectar, reenvia o valor atual
+
+    def conectar_arduino(self, arduino):
+        """Usado pela thread de reconexao quando o Arduino volta."""
+        with self.lock:
+            self.arduino = arduino
+            self.ultimo_enviado = None
+            self._enviar_sem_lock(forcar=True)
+
+    def arduino_conectado(self):
+        with self.lock:
+            return self.arduino is not None
 
     def registrar_gsi(self, payload):
         agora = time.time()
         with self.lock:
+            antes = self.estado.pendentes
             modo = processar_payload_gsi(self.estado, payload, agora)
-            log.info("GSI recebido: map.mode=%s", modo)
+            resumo = resumo_gsi(payload)
+            if resumo != self.ultimo_resumo_gsi or self.estado.pendentes != antes:
+                log.info(
+                    "GSI: modo=%s fase=%s round=%s kills=%s jogador_proprio=%s -> pendentes %d->%d",
+                    *resumo, antes, self.estado.pendentes,
+                )
+                self.ultimo_resumo_gsi = resumo
             self._enviar_sem_lock()
 
     def registrar_steam(self, novo_total):
@@ -253,6 +312,11 @@ def criar_handler(contexto):
             except json.JSONDecodeError:
                 log.warning("GSI: payload invalido recebido")
                 return
+            try:
+                with open(ARQUIVO_PAYLOADS, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"t": time.time(), "payload": payload}) + "\n")
+            except OSError:
+                pass
             contexto.registrar_gsi(payload)
 
         def log_message(self, format, *args):
@@ -269,15 +333,26 @@ def iniciar_servidor_gsi(contexto):
     return servidor
 
 
-def abrir_arduino():
+def abrir_arduino(silencioso=False):
     try:
-        arduino = serial.Serial(PORTA, BAUD, timeout=1)
+        arduino = serial.Serial(PORTA, BAUD, timeout=1, write_timeout=2)
         time.sleep(2)  # o Uno reinicia ao abrir a porta
         log.info("Arduino conectado em %s", PORTA)
         return arduino
     except Exception as erro:
-        log.warning("Nao foi possivel abrir %s (%s); rodando sem Arduino", PORTA, type(erro).__name__)
+        if not silencioso:
+            log.warning("Nao foi possivel abrir %s (%s); vou tentar de novo sozinho", PORTA, type(erro).__name__)
         return None
+
+
+def vigiar_arduino(contexto, intervalo=INTERVALO_RECONEXAO):
+    """Thread que reconecta o Arduino sozinha se o cabo sair e voltar."""
+    while True:
+        time.sleep(intervalo)
+        if not contexto.arduino_conectado():
+            arduino = abrir_arduino(silencioso=True)
+            if arduino is not None:
+                contexto.conectar_arduino(arduino)
 
 
 def loop_steam(contexto, chave):
@@ -327,6 +402,7 @@ def main():
         help="Envia POSTs de GSI falsos ao proprio servidor para testar a logica de pendentes, sem abrir o jogo nem precisar do Arduino",
     )
     args = parser.parse_args()
+    configurar_log()
 
     estado = carregar_estado()
     arduino = None if args.simular else abrir_arduino()
@@ -338,6 +414,8 @@ def main():
         servidor.shutdown()
         return
 
+    threading.Thread(target=vigiar_arduino, args=(contexto,), daemon=True).start()
+
     chave = _ler_chave()
     print("Rodando. Ctrl+C para sair.")
     try:
@@ -346,8 +424,8 @@ def main():
         print("Encerrado.")
     finally:
         servidor.shutdown()
-        if arduino is not None:
-            arduino.close()
+        if contexto.arduino is not None:
+            contexto.arduino.close()
 
 
 if __name__ == "__main__":

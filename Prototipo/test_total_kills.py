@@ -27,16 +27,21 @@ class TestPendentes(unittest.TestCase):
         self.assertEqual(self.estado.pendentes, 0)
         self.assertEqual(self.estado.ultimo_kills_partida, 0)
 
-    def test_kill_de_aquecimento_nao_conta(self):
-        tk.registrar_kills_gsi(self.estado, 2, "competitive", agora=1001.0, fase="warmup")
-        self.assertEqual(self.estado.pendentes, 0)
-        self.assertEqual(self.estado.ultimo_kills_partida, 0)
+    def test_kill_de_aquecimento_conta(self):
+        # a Steam soma kills de aquecimento no total oficial
+        tk.registrar_kills_gsi(self.estado, 2, "competitive", agora=1001.0)
+        self.assertEqual(self.estado.pendentes, 2)
 
-    def test_partida_de_verdade_comeca_do_zero_depois_do_aquecimento(self):
-        tk.registrar_kills_gsi(self.estado, 3, "competitive", agora=1001.0, fase="warmup")
-        tk.registrar_kills_gsi(self.estado, 0, "competitive", agora=1002.0, fase="live")
-        tk.registrar_kills_gsi(self.estado, 1, "competitive", agora=1003.0, fase="live")
-        self.assertEqual(self.estado.pendentes, 1)
+    def test_partida_real_de_06_12_aquecimento_mais_partida(self):
+        # regressao da partida real: 1 kill no aquecimento, o GSI zera ao
+        # comecar a partida, depois 13 kills -> a Steam subiu exatamente 14
+        sequencia = [0, 1, 0] + list(range(1, 14))
+        for i, kills in enumerate(sequencia):
+            tk.registrar_kills_gsi(self.estado, kills, "competitive", agora=1000.0 + i)
+        self.assertEqual(self.estado.pendentes, 14)
+        tk.aplicar_atualizacao_steam(self.estado, novo_total=114, agora=5000.0)
+        self.assertEqual(self.estado.pendentes, 0)
+        self.assertEqual(tk.valor_display(self.estado), 114)
 
     def test_reducao_quando_steam_atualiza(self):
         self.estado.pendentes = 4
@@ -164,6 +169,68 @@ class TestPersistencia(unittest.TestCase):
             estado = tk.carregar_estado(caminho)
             self.assertIsNone(estado.total_steam)
             self.assertEqual(estado.pendentes, 0)
+
+
+class ArduinoQueCaiu:
+    """Simula o cabo do Arduino sendo tirado: toda escrita falha."""
+    def __init__(self):
+        self.fechado = False
+
+    def write(self, dados):
+        raise OSError("dispositivo removido")
+
+    def close(self):
+        self.fechado = True
+
+
+class ArduinoFalso:
+    def __init__(self):
+        self.recebido = []
+
+    def write(self, dados):
+        self.recebido.append(dados.decode().strip())
+
+    def close(self):
+        pass
+
+
+class TestArduinoDesconectado(unittest.TestCase):
+    # regressao do bug real: tirar o cabo do Arduino no meio da partida
+    # fazia a escrita na serial falhar ANTES de salvar o estado, e todos os
+    # kills seguintes se perdiam (5 de 19 contados).
+    def setUp(self):
+        self.pasta = TemporaryDirectory()
+        self.original = tk.ARQUIVO_ESTADO
+        tk.ARQUIVO_ESTADO = Path(self.pasta.name) / "state.json"
+
+    def tearDown(self):
+        tk.ARQUIVO_ESTADO = self.original
+        self.pasta.cleanup()
+
+    def _payload(self, kills):
+        return {
+            "provider": {"steamid": "111"},
+            "map": {"mode": "competitive", "phase": "live"},
+            "player": {"steamid": "111", "match_stats": {"kills": kills}},
+        }
+
+    def test_kills_continuam_sendo_salvos_sem_o_arduino(self):
+        arduino = ArduinoQueCaiu()
+        ctx = tk.Contexto(tk.Estado(total_steam=100), arduino)
+        for kills in range(1, 20):
+            ctx.registrar_gsi(self._payload(kills))
+        self.assertTrue(arduino.fechado)
+        self.assertIsNone(ctx.arduino)
+        self.assertEqual(tk.carregar_estado().pendentes, 19)
+
+    def test_ao_reconectar_reenvia_o_valor_atual(self):
+        ctx = tk.Contexto(tk.Estado(total_steam=100), ArduinoQueCaiu())
+        ctx.registrar_gsi(self._payload(3))
+        novo = ArduinoFalso()
+        ctx.conectar_arduino(novo)
+        self.assertEqual(novo.recebido, ["103"])
+        ctx.registrar_gsi(self._payload(4))
+        self.assertEqual(novo.recebido, ["103", "104"])
 
 
 if __name__ == "__main__":

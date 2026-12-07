@@ -13,7 +13,7 @@ Decoração ativa de setup: um **Arduino Uno** ligado a uma tela **TFT SPI 2.4" 
 ```
 
 1. **Steam Web API (`ISteamUserStats/GetUserStatsForGame`)**: fornece o total histórico oficial (`total_kills`), consultado a cada 60 segundos. Como a Steam demora minutos após o fim da partida para sincronizar, sozinha ela deixaria o display parado durante o jogo.
-2. **Game State Integration (GSI) do CS2**: o próprio jogo envia POSTs HTTP locais para `127.0.0.1:3000` com as kills da partida ao vivo. O `total_kills.py` soma essas kills pendentes ao total da Steam (filtrando aquecimento e evitando dupla contagem quando a Steam sincroniza) e salva o estado de forma atômica em `state.json`.
+2. **Game State Integration (GSI) do CS2**: o próprio jogo envia POSTs HTTP locais para `127.0.0.1:3000` com as kills da partida ao vivo. O `total_kills.py` soma essas kills pendentes ao total da Steam (incluindo os do aquecimento, que a Steam também conta, e evitando dupla contagem quando a Steam sincroniza) e salva o estado de forma atômica em `state.json`.
 3. **Arduino Uno (`StatTrak_TFT.ino`)**: recebe pela serial um número terminado em `\n` (9600 baud) e desenha o contador na tela TFT.
 
 ---
@@ -112,7 +112,7 @@ Simular kills sem abrir o CS2:
 python Prototipo\total_kills.py --simular
 ```
 
-Rodar os testes automatizados (17 testes `unittest`):
+Rodar os testes automatizados (21 testes `unittest`):
 
 ```powershell
 python -m unittest discover -s Prototipo

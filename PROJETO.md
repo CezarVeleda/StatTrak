@@ -24,8 +24,11 @@ Pasta do protótipo: `Prototipo/` (`total_kills.py`, `test_total_kills.py`,
   com os divisores em protoboard.
 - ✅ Confirmado no hardware real: controlador **ST7789**, `INVERTER_CORES 0`
   (cores normais sem inversão), compilado e enviado via `arduino-cli`.
-- ⏳ Falta: testar em partida real com `total_kills.py` e decidir estilo de
-  transição/animação dos números.
+- ✅ Testado em partida real (06/12/2026): 6 dígitos em matriz de LEDs 5x7
+  com animação de odômetro, gravado em vídeo.
+- ⚠️ Tela branca recorrente (06/12/2026): a tela só é inicializada no boot,
+  então qualquer mau contato (o GND foi o culpado uma vez) deixa ela branca
+  até um reset. Ver seção 2.
 
 ### Hardware / firmware antigo (LCD 1602)
 - Arduino Uno + LCD 1602 (`LiquidCrystal`), ligado via serial USB, 9600 baud.
@@ -88,25 +91,40 @@ Arquitetura:
 - **Resiliência a rede**: se a consulta à Steam falhar, o script não
   quebra — só loga e tenta de novo no próximo ciclo. O GSI roda 100% local,
   então kills continuam sendo contados em tempo real mesmo sem internet. O
-  timeout de 10 min só é avaliado quando uma consulta à Steam *tem sucesso*,
+  timeout de 30 min só é avaliado quando uma consulta à Steam *tem sucesso*,
   então uma queda de internet sozinha nunca zera pendentes por engano.
 - **Segurança**: chave da API em `chave.txt` (fora do controle de versão via
   `.gitignore`, junto com `state.json`); a URL completa da Steam (que contém
   a chave) nunca é logada, nem em erro.
+- **Arduino desconectado (desde 06/12/2026)**: o estado é salvo *antes* de
+  escrever na serial. Se o cabo sair, a escrita falha, o script só loga e
+  continua contando; uma thread tenta reabrir a porta a cada 5 s e, quando o
+  Arduino volta, reenvia o valor atual. Antes disso, tirar o cabo no meio da
+  partida fazia a escrita falhar antes do salvamento e todos os kills
+  seguintes se perdiam (5 de 19 contados na partida do vídeo).
+- **Logs para investigação**: o log também vai pra `stattrak.log`, com uma
+  linha por mudança de modo/fase/round/kills do GSI; os payloads crus ficam
+  em `gsi_payloads.jsonl` (contém o SteamID, por isso está no `.gitignore`).
 - **Modo `--simular`**: dispara POSTs de GSI falsos pro próprio servidor
   (sem precisar abrir o jogo nem ter o Arduino conectado) pra testar a
-  lógica de pendentes rapidamente.
-- **Testes automatizados**: `test_total_kills.py`, 17 testes (`unittest`,
-  sem dependência externa) cobrindo soma de kills, partida nova, redução ao
-  sincronizar com a Steam (sem dupla contagem), o timeout baseado em
-  `map.mode` (incluindo um teste de regressão especifico pro bug dos 45
-  min: simula 50 min de partida ativa e garante que não zera), e
-  persistência em disco.
+  lógica de pendentes rapidamente. Atenção: ele grava no `state.json` real.
+- **Testes automatizados**: `test_total_kills.py`, 21 testes (`unittest`,
+  sem dependência externa) cobrindo soma de kills, partida nova, kills de
+  aquecimento, redução ao sincronizar com a Steam (sem dupla contagem), o
+  timeout baseado em `map.mode` (incluindo um teste de regressão especifico
+  pro bug dos 45 min: simula 50 min de partida ativa e garante que não
+  zera), persistência em disco, e o cabo do Arduino sendo tirado no meio da
+  partida (regressão: falha no código antigo).
 
 ## 2. Testado até agora
 
 - ✅ `--simular`: sequência de kills + partida nova, valores corretos.
-- ✅ 17/17 testes automatizados passando.
+- ✅ 21/21 testes automatizados passando.
+- ✅ Partida acompanhada evento a evento (06/12/2026, competitive, 18
+  rounds, cabo do Arduino fora de propósito): 1 kill no aquecimento + 13 na
+  partida; kills de aliados assistidos e as 10 assistências ignorados;
+  nenhum kill perdido sem o Arduino; Steam sincronizou ~5 min depois do fim
+  (3655 → 3669) e os pendentes zeraram sem dupla contagem.
 - ✅ Partida real (competitive): kills contados em tempo real via GSI, LCD
   acompanhando (`pendentes` subindo de 1 até 21 ao longo da partida).
 - ✅ `map.mode=competitive` confirmado como valor real reportado pelo GSI
@@ -164,14 +182,30 @@ Arquitetura:
 
 - ✅ Testado: **Premier** reporta `map.mode=competitive` igual ao
   competitive normal — já cai em `MODOS_CONTADOS` sem precisar de ajuste.
-- ✅ Encontrado e corrigido ao vivo: **kills de aquecimento estavam sendo
-  contados** (`match_stats.kills` do GSI inclui aquecimento). Como a Steam
-  não conta esses kills oficialmente, isso inflava `pendentes` de forma
-  permanente (só seria corrigido pela rede de segurança dos 30 min, não
-  pela matemática normal de sincronização). Corrigido filtrando por
-  `map.phase == "warmup"` em `registrar_kills_gsi` — coberto por 2 testes
-  novos (`test_kill_de_aquecimento_nao_conta`,
-  `test_partida_de_verdade_comeca_do_zero_depois_do_aquecimento`).
+- ✅ **Kills de aquecimento: a Steam CONTA** (revisado em 06/12/2026). Em
+  30/09 foi criado um filtro por `map.phase == "warmup"` partindo do
+  princípio de que a Steam não contava esses kills — suposição errada. Duas
+  partidas mostraram o contrário: +20 na Steam com 19 kills + 1 de
+  aquecimento, e +14 com 13 + 1. O filtro fazia o display ficar abaixo do
+  total certo durante a partida (a Steam corrigia na sincronização).
+  Filtro removido; os 621 payloads reais da 2ª partida, reprocessados com a
+  lógica nova, dão exatamente o total da Steam (3669). Coberto por
+  `test_kill_de_aquecimento_conta` e
+  `test_partida_real_de_06_12_aquecimento_mais_partida`. Quando o
+  aquecimento acaba o GSI zera o contador, e a regra "kills caiu = partida
+  nova" já trata isso sem código extra.
+  - **Decisão de produto em aberto**: jogadores consideram kills de
+    aquecimento sem valor (dá pra matar AFK na base várias vezes). Mas o
+    display é ancorado no `total_kills` da Steam, que inclui esses kills, e
+    o histórico de aquecimento de antes da instalação é desconhecido — então
+    não dá pra mostrar um total "limpo" exato. Hoje o display espelha o
+    número oficial da Steam (sempre consistente, nunca "salta" na
+    sincronização).
+- Testar se a Steam soma no `total_kills` kills de **Casual, Deathmatch e
+  Wingman**. Hoje só `competitive` entra nos pendentes; se a Steam somar
+  outros modos, o display fica abaixo nessas partidas e se corrige na
+  sincronização. Mesmo método: jogar uma partida e comparar com o
+  `stattrak.log`.
 - ✅ Testado: reiniciar o script de propósito **no meio de uma partida
   real** (com o jogador morto, aguardando round acabar). Voltou com o
   valor exato de antes (steam + pendentes), sem perder nem duplicar kill.
@@ -190,11 +224,13 @@ Arquitetura:
 
 ## 5. Próximos passos (retomar depois)
 
-- **TFT 2.4"**: montar, confirmar o controlador (ST7789 ou ILI9341) e
-  testar com uma partida real.
-- **Glitch do LCD**: com a troca pela TFT, vale observar se algo parecido
-  acontece na tela nova. Se não acontecer, o problema era do LCD 1602 ou da
-  ligação dele.
+- **Tela branca na TFT**: aconteceu várias vezes em 06/12 depois de mexer
+  na protoboard (mau contato; GND confirmado uma vez). Opções: reinicializar
+  a tela periodicamente pelo firmware, watchdog, e principalmente soldar.
+- **Material da faculdade (06/12/2026)**: vídeo de apresentação editado
+  (`Videos/StatTrak - completo.mp4`, 10min27s) e PDF
+  `StatTrak - Apresentacao do Projeto.pdf` na raiz do projeto, com bugs,
+  testes e a proposta da versão com ESP32-C3 Super Mini.
 - **Buracos de robustez** (seção 4): mensagens amigáveis pra porta 3000
   ocupada e `chave.txt` faltando — pequeno, rápido, ainda não feito.
 - **Decisão de plataforma pra versão comercial**: Cezar levantou que vender
